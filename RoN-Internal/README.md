@@ -68,3 +68,5 @@ Here's the core implementation of the internal trainer.
 
 ## SDK
 The `SDK/` folder contains a shortened version of the [Dumper-7](https://github.com/Encryqed/Dumper-7) output. Only headers required for compilation are included in the repository. If the game updates and the trainer doesn't work, it's probably due to new offsets. Use Dumper-7 to get new offsets.
+
+After dumping, run `update-sdk.ps1` in the main folder. It takes the files the project needs from the newest dump in `C:\Dumper-7` and rebuilds the DLL. If that fails, it puts the old SDK back.
