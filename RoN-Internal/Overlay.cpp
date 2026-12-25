@@ -249,10 +249,11 @@ namespace Overlay
 
                 if (!IsWindow(Game)) Game = FindGameWindow();
 
-                // Only show over the game itself, not over other apps after alt-tab
+                // Only show over the game itself, not over other apps after alt-tab. With nothing to draw it
+                // hides too, because Windows shows the game with less delay when no window covers it.
                 RECT Client{};
                 const bool bShow = Game && GetForegroundWindow() == Game && !IsIconic(Game) &&
-                    GetClientRect(Game, &Client) && Client.right > 0 && Client.bottom > 0;
+                    GetClientRect(Game, &Client) && Client.right > 0 && Client.bottom > 0 && !Shapes.empty();
                 if (!bShow)
                 {
                     if (bShown) ShowWindow(Hwnd, SW_HIDE);

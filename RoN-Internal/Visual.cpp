@@ -5,6 +5,7 @@
 #include "Config.hpp"
 #include "Logger.hpp"
 #include "BoxMath.hpp"
+#include "Perf.hpp"
 #include <excpt.h>
 #include <cfloat>
 #include <cmath>
@@ -58,13 +59,20 @@ namespace Visual
 
     static std::unordered_map<void*, SkeletonRig> s_RigCache;
 
+    // Every line opens the log file, which is slow enough to notice in game
+    template <typename... Args>
+    static void LogVerbose(const char* Format, Args... Values)
+    {
+        if (Config::Get().Debug.bVerboseLog) Logger::Log(Format, Values...);
+    }
+
     SkeletonRig DiscoverRig(SDK::USkeletalMeshComponent* Mesh)
     {
         SkeletonRig Rig{};
         if (!Mesh) return Rig;
 
         int NumBones = Mesh->GetNumBones();
-        Logger::Log("[*] Auto-discovering skeleton for mesh '%s' (%d bones)...", Mesh->GetName().c_str(), NumBones);
+        LogVerbose("[*] Auto-discovering skeleton for mesh '%s' (%d bones)...", Mesh->GetName().c_str(), NumBones);
 
         std::vector<std::pair<int, SDK::FName>> SpineBones;
 
@@ -108,7 +116,7 @@ namespace Visual
                 Lower.find("wear") == std::string::npos && Lower.find("phone") == std::string::npos)
             {
                 Rig.Head = BName;
-                Logger::Log("  [+] Bone Head: %s", RawName.c_str());
+                LogVerbose("  [+] Bone Head: %s", RawName.c_str());
                 continue;
             }
 
@@ -116,7 +124,7 @@ namespace Visual
             if (Rig.Neck.IsNone() && Lower.find("neck") != std::string::npos)
             {
                 Rig.Neck = BName;
-                Logger::Log("  [+] Bone Neck: %s", RawName.c_str());
+                LogVerbose("  [+] Bone Neck: %s", RawName.c_str());
                 continue;
             }
 
@@ -124,7 +132,7 @@ namespace Visual
             if (Rig.Pelvis.IsNone() && (Lower.find("pelvis") != std::string::npos || Lower.find("hips") != std::string::npos || Lower.find("hip") != std::string::npos))
             {
                 Rig.Pelvis = BName;
-                Logger::Log("  [+] Bone Pelvis: %s", RawName.c_str());
+                LogVerbose("  [+] Bone Pelvis: %s", RawName.c_str());
                 continue;
             }
 
@@ -141,37 +149,37 @@ namespace Visual
                 if (Rig.ClavicleL.IsNone() && (Lower.find("clavicle") != std::string::npos || Lower.find("shoulder") != std::string::npos || Lower.find("collar") != std::string::npos))
                 {
                     Rig.ClavicleL = BName;
-                    Logger::Log("  [+] Bone ClavicleL: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone ClavicleL: %s", RawName.c_str());
                 }
                 else if (Rig.UpperArmL.IsNone() && (Lower.find("upperarm") != std::string::npos || Lower.find("upper_arm") != std::string::npos || (Lower.find("arm") != std::string::npos && Lower.find("lower") == std::string::npos && Lower.find("fore") == std::string::npos)))
                 {
                     Rig.UpperArmL = BName;
-                    Logger::Log("  [+] Bone UpperArmL: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone UpperArmL: %s", RawName.c_str());
                 }
                 else if (Rig.LowerArmL.IsNone() && (Lower.find("lowerarm") != std::string::npos || Lower.find("lower_arm") != std::string::npos || Lower.find("forearm") != std::string::npos || Lower.find("fore_arm") != std::string::npos))
                 {
                     Rig.LowerArmL = BName;
-                    Logger::Log("  [+] Bone LowerArmL: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone LowerArmL: %s", RawName.c_str());
                 }
                 else if (Rig.HandL.IsNone() && (Lower.find("hand") != std::string::npos || Lower.find("wrist") != std::string::npos))
                 {
                     Rig.HandL = BName;
-                    Logger::Log("  [+] Bone HandL: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone HandL: %s", RawName.c_str());
                 }
                 else if (Rig.ThighL.IsNone() && (Lower.find("thigh") != std::string::npos || Lower.find("upperleg") != std::string::npos || Lower.find("upper_leg") != std::string::npos || (Lower.find("leg") != std::string::npos && Lower.find("lower") == std::string::npos && Lower.find("calf") == std::string::npos)))
                 {
                     Rig.ThighL = BName;
-                    Logger::Log("  [+] Bone ThighL: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone ThighL: %s", RawName.c_str());
                 }
                 else if (Rig.CalfL.IsNone() && (Lower.find("calf") != std::string::npos || Lower.find("knee") != std::string::npos || Lower.find("lowerleg") != std::string::npos || Lower.find("lower_leg") != std::string::npos || Lower.find("shin") != std::string::npos))
                 {
                     Rig.CalfL = BName;
-                    Logger::Log("  [+] Bone CalfL: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone CalfL: %s", RawName.c_str());
                 }
                 else if (Rig.FootL.IsNone() && (Lower.find("foot") != std::string::npos || Lower.find("ankle") != std::string::npos || Lower.find("toe") != std::string::npos))
                 {
                     Rig.FootL = BName;
-                    Logger::Log("  [+] Bone FootL: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone FootL: %s", RawName.c_str());
                 }
             }
             // Right side limbs
@@ -180,37 +188,37 @@ namespace Visual
                 if (Rig.ClavicleR.IsNone() && (Lower.find("clavicle") != std::string::npos || Lower.find("shoulder") != std::string::npos || Lower.find("collar") != std::string::npos))
                 {
                     Rig.ClavicleR = BName;
-                    Logger::Log("  [+] Bone ClavicleR: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone ClavicleR: %s", RawName.c_str());
                 }
                 else if (Rig.UpperArmR.IsNone() && (Lower.find("upperarm") != std::string::npos || Lower.find("upper_arm") != std::string::npos || (Lower.find("arm") != std::string::npos && Lower.find("lower") == std::string::npos && Lower.find("fore") == std::string::npos)))
                 {
                     Rig.UpperArmR = BName;
-                    Logger::Log("  [+] Bone UpperArmR: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone UpperArmR: %s", RawName.c_str());
                 }
                 else if (Rig.LowerArmR.IsNone() && (Lower.find("lowerarm") != std::string::npos || Lower.find("lower_arm") != std::string::npos || Lower.find("forearm") != std::string::npos || Lower.find("fore_arm") != std::string::npos))
                 {
                     Rig.LowerArmR = BName;
-                    Logger::Log("  [+] Bone LowerArmR: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone LowerArmR: %s", RawName.c_str());
                 }
                 else if (Rig.HandR.IsNone() && (Lower.find("hand") != std::string::npos || Lower.find("wrist") != std::string::npos))
                 {
                     Rig.HandR = BName;
-                    Logger::Log("  [+] Bone HandR: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone HandR: %s", RawName.c_str());
                 }
                 else if (Rig.ThighR.IsNone() && (Lower.find("thigh") != std::string::npos || Lower.find("upperleg") != std::string::npos || Lower.find("upper_leg") != std::string::npos || (Lower.find("leg") != std::string::npos && Lower.find("lower") == std::string::npos && Lower.find("calf") == std::string::npos)))
                 {
                     Rig.ThighR = BName;
-                    Logger::Log("  [+] Bone ThighR: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone ThighR: %s", RawName.c_str());
                 }
                 else if (Rig.CalfR.IsNone() && (Lower.find("calf") != std::string::npos || Lower.find("knee") != std::string::npos || Lower.find("lowerleg") != std::string::npos || Lower.find("lower_leg") != std::string::npos || Lower.find("shin") != std::string::npos))
                 {
                     Rig.CalfR = BName;
-                    Logger::Log("  [+] Bone CalfR: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone CalfR: %s", RawName.c_str());
                 }
                 else if (Rig.FootR.IsNone() && (Lower.find("foot") != std::string::npos || Lower.find("ankle") != std::string::npos || Lower.find("toe") != std::string::npos))
                 {
                     Rig.FootR = BName;
-                    Logger::Log("  [+] Bone FootR: %s", RawName.c_str());
+                    LogVerbose("  [+] Bone FootR: %s", RawName.c_str());
                 }
             }
         }
@@ -237,16 +245,16 @@ namespace Visual
                 Rig.Spine2 = SpineBones[SpineBones.size() / 2].second;
                 Rig.Spine3 = SpineBones.back().second;
             }
-            Logger::Log("  [+] Spines configured: %d found. Chest bone: %s", (int)SpineBones.size(), Rig.Spine3.ToString().c_str());
+            LogVerbose("  [+] Spines configured: %d found. Chest bone: %s", (int)SpineBones.size(), Rig.Spine3.ToString().c_str());
         }
 
         // Diagnostic: If core bones are missing, log all mesh bones so we can inspect
         if (Rig.Head.IsNone() || Rig.Neck.IsNone() || Rig.Pelvis.IsNone())
         {
-            Logger::Log("[!] Warning: Some core bones not identified. Full mesh bone dump:");
+            Logger::Log("[!] Warning: Some core bones not identified (VerboseLog=1 lists them all)");
             for (int i = 0; i < NumBones; ++i)
             {
-                Logger::Log("     [%d] %s", i, Mesh->GetBoneName(i).ToString().c_str());
+                LogVerbose("     [%d] %s", i, Mesh->GetBoneName(i).ToString().c_str());
             }
         }
 
@@ -377,11 +385,11 @@ namespace Visual
         // Head Circle (centered properly over the face/cranium)
         if (Config::Get().Visual.bSkeletonHeadCircle && !Rig.Head.IsNone())
         {
-            SDK::FVector HeadWorld = Mesh->GetSocketLocation(Rig.Head);
+            SDK::FVector HeadWorld = HeadPt.World;
             SDK::FVector CenterOfHeadWorld = HeadWorld;
             if (!Rig.Neck.IsNone())
             {
-                SDK::FVector NeckWorld = Mesh->GetSocketLocation(Rig.Neck);
+                SDK::FVector NeckWorld = NeckPt.World;
                 if (!IsWithin(HeadWorld, NeckWorld, MaxBoneLength)) return; // No head left to circle
                 SDK::FVector Dir = HeadWorld - NeckWorld;
                 // Move from jaw/neck pivot up into the skull/face
@@ -585,59 +593,68 @@ namespace Visual
         }
     }
 
-    void DrawEntity(SDK::UCanvas* Canvas, SDK::APlayerController* PC, const BoxMath::Camera& Camera, const CachedEntity& Entity)
+    // Meshes we made the game keep animating, with the setting they had before
+    static std::unordered_map<SDK::USkinnedMeshComponent*, SDK::EVisibilityBasedAnimTickOption> s_ForcedMeshes;
+
+    // Bones of people behind walls only move if we ask for it. That costs the game time, so only do it while needed.
+    static void SetBoneUpdates(SDK::USkinnedMeshComponent* Mesh, bool bForce)
     {
-        if (!Entity.Actor || !IsTypeEnabled(Entity.Type)) return;
+        constexpr auto Always = SDK::EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+        if (bForce)
+        {
+            if (Mesh->VisibilityBasedAnimTickOption == Always) return;
+            s_ForcedMeshes.insert_or_assign(Mesh, Mesh->VisibilityBasedAnimTickOption);
+            Mesh->VisibilityBasedAnimTickOption = Always;
+        }
+        else if (auto it = s_ForcedMeshes.find(Mesh); it != s_ForcedMeshes.end())
+        {
+            Mesh->VisibilityBasedAnimTickOption = it->second;
+            s_ForcedMeshes.erase(it);
+        }
+    }
+
+    static bool WantsSkeleton(const CachedEntity& Entity)
+    {
+        const auto& Settings = Config::Get().Visual;
+        if (!Settings.bEnabled || !Settings.bSkeleton || !IsPerson(Entity.Type)) return false;
+        if (Entity.Status != EEntityStatus::Dead || Settings.bSkeletonDead) return true;
+
+        // Dead suspects still show skeleton until they are reported to TOC
+        return Entity.Type == EEntityType::Suspect && Settings.bSkeletonDeadSuspect && Entity.bNeedsReport;
+    }
+
+    // Generous size (cm), so nothing disappears at the edge of the screen
+    static double GetRadius(EEntityType Type)
+    {
+        if (Type == EEntityType::Trap) return 350.0;
+        return IsPerson(Type) || Type == EEntityType::Injured ? 170.0 : 60.0;
+    }
+
+    // Returns false if the entity is off screen
+    bool DrawEntity(SDK::UCanvas* Canvas, SDK::APlayerController* PC, const BoxMath::Camera& Camera, const CachedEntity& Entity)
+    {
+        if (!IsTypeEnabled(Entity.Type)) return false;
+
+        const SDK::FVector Location = GetLocation(Entity);
+        const bool bOnScreen = Camera.CanSee(ToVec(Location), GetRadius(Entity.Type));
+        const bool bDrawSkeleton = bOnScreen && WantsSkeleton(Entity);
+
+        SDK::USkeletalMeshComponent* PersonMesh = IsPerson(Entity.Type) ? static_cast<SDK::ACharacter*>(Entity.Actor)->Mesh : nullptr;
+        if (PersonMesh) SetBoneUpdates(PersonMesh, bDrawSkeleton);
+        if (!bOnScreen) return false;
 
         // People who still need reporting stand out like any other reportable, instead of dead grey
         SDK::FLinearColor Color = Entity.bNeedsReport
             ? GetColorFromType(EEntityType::Reportable, EEntityStatus::Active)
             : GetColorFromType(Entity.Type, Entity.Status);
-        if (!Entity.bVisible)
+        if (!Entity.bVisible && Config::Get().Visual.bWallColors)
         {
             const float Brightness = Config::Get().Visual.HiddenBrightness;
             Color.R *= Brightness; Color.G *= Brightness; Color.B *= Brightness;
         }
 
-        // Skeleton Visual for humanoid characters
-        if (Config::Get().Visual.bSkeleton &&
-            (Entity.Type == EEntityType::Suspect || Entity.Type == EEntityType::Civilian || Entity.Type == EEntityType::Ally))
-        {
-            auto* Character = static_cast<SDK::AReadyOrNotCharacter*>(Entity.Actor);
-            bool bShouldDrawSkeleton = false;
-
-            if (Entity.Status != EEntityStatus::Dead)
-            {
-                bShouldDrawSkeleton = true;
-            }
-            else
-            {
-                // Entity is dead/unconscious
-                if (Config::Get().Visual.bSkeletonDead)
-                {
-                    bShouldDrawSkeleton = true;
-                }
-                else if (Entity.Type == EEntityType::Suspect && Config::Get().Visual.bSkeletonDeadSuspect)
-                {
-                    // Dead suspects still show skeleton until they are reported to TOC
-                    if (Character && !Character->bHasBeenReported)
-                    {
-                        bShouldDrawSkeleton = true;
-                    }
-                }
-            }
-
-            if (bShouldDrawSkeleton && Character && Character->Mesh)
-            {
-                // Ensure bone transforms tick even when character is occluded / behind walls
-                if (Character->Mesh->VisibilityBasedAnimTickOption != SDK::EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones)
-                {
-                    Character->Mesh->VisibilityBasedAnimTickOption = SDK::EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
-                }
-
-                DrawSkeleton(Canvas, PC, Character->Mesh, Color, Config::Get().Visual.SkeletonThickness);
-            }
-        }
+        if (bDrawSkeleton && PersonMesh)
+            DrawSkeleton(Canvas, PC, PersonMesh, Color, Config::Get().Visual.SkeletonThickness);
 
         // Traps have nothing else to show where they are, so their outline stays when boxes are off
         const bool bDrawBox = Config::Get().Visual.bBox || Entity.Type == EEntityType::Trap;
@@ -651,7 +668,7 @@ namespace Visual
             {
                 if (Entity.Type != EEntityType::Suspect || Entity.Status == EEntityStatus::Dead)
                 {
-                    return;
+                    return true;
                 }
             }
 
@@ -681,7 +698,7 @@ namespace Visual
                     default: break;
                 }
                 const bool bSquare = !bPerson && Entity.Type != EEntityType::Trap;
-                bHasBox = GetFixedBox(PC, Camera, GetLocation(Entity), HalfHeight, HalfWidth, bSquare, Box);
+                bHasBox = GetFixedBox(PC, Camera, Location, HalfHeight, HalfWidth, bSquare, Box);
             }
 
             if (bHasBox)
@@ -692,14 +709,58 @@ namespace Visual
                     Renderer::DrawString(Canvas, Entity.Name, { Box.X + Box.Width * 0.5f, Box.Y + Box.Height + 2.0f }, Color, true);
             }
         }
+        return true;
     }
 
     // Isolates SEH so one bad entity can't stop the rest from drawing
-    static void TryDrawEntity(SDK::UCanvas* Canvas, SDK::APlayerController* PC, const BoxMath::Camera& Camera, const CachedEntity& Entity)
+    static bool TryDrawEntity(SDK::UCanvas* Canvas, SDK::APlayerController* PC, const BoxMath::Camera& Camera, const CachedEntity& Entity)
     {
         __try
         {
-            DrawEntity(Canvas, PC, Camera, Entity);
+            return DrawEntity(Canvas, PC, Camera, Entity);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
+    static bool TryLineOfSight(SDK::APlayerController* PC, const SDK::FVector& From, const CachedEntity& Entity)
+    {
+        __try
+        {
+            return PC->LineOfSightTo(Entity.Actor, From, false);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return true;
+        }
+    }
+
+    // Each check shoots rays through the level, so only do a few per frame: the ones that waited longest
+    static void RefreshVisibility(SDK::APlayerController* PC, const BoxMath::Camera& Camera, std::vector<CachedEntity*>& OnScreen)
+    {
+        constexpr size_t PerFrame = 4;
+        constexpr double MinAgeMs = 100.0;
+
+        const size_t Count = std::min(PerFrame, OnScreen.size());
+        std::partial_sort(OnScreen.begin(), OnScreen.begin() + Count, OnScreen.end(),
+            [](const CachedEntity* A, const CachedEntity* B) { return A->VisibleCheckedAt < B->VisibleCheckedAt; });
+
+        const double Now = Perf::NowMs();
+        const SDK::FVector From = ToFVector(Camera.Location);
+        for (size_t i = 0; i < Count && Now - OnScreen[i]->VisibleCheckedAt > MinAgeMs; i++)
+        {
+            OnScreen[i]->bVisible = TryLineOfSight(PC, From, *OnScreen[i]);
+            OnScreen[i]->VisibleCheckedAt = Now;
+        }
+    }
+
+    static void TryRestoreBoneUpdates(const CachedEntity& Entity)
+    {
+        __try
+        {
+            if (auto* Mesh = static_cast<SDK::ACharacter*>(Entity.Actor)->Mesh) SetBoneUpdates(Mesh, false);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
@@ -723,15 +784,21 @@ namespace Visual
     // Set once this level has shown a suspect or civilian, so the counter stays out of menus
     static bool s_bMissionSeen = false;
 
-    // "What's left" list in the top left corner
-    static void DrawCounter(SDK::UCanvas* Canvas, const BoxMath::Camera& Camera, const std::vector<CachedEntity>& Entities)
+    static std::vector<std::string> s_CounterLines;
+    static double s_CountedAt = 0;
+
+    static void CountWhatsLeft(const BoxMath::Camera& Camera, const std::vector<CachedEntity>& Entities)
     {
+        s_CounterLines.clear();
+
         struct Row { const char* Label; bool bShowNearest; int Count = 0; double Nearest = DBL_MAX; };
         Row Suspects{ "Suspects", false }, Civilians{ "Civilians", false }, Reports{ "To report", true },
             Guns{ "Guns", true }, Evidence{ "Evidence", true };
 
         for (const CachedEntity& Entity : Entities)
         {
+            if (!GameData::IsAlive(Entity)) continue;
+
             Row* Target = nullptr;
             if (Entity.Type == EEntityType::Suspect || Entity.Type == EEntityType::Civilian)
             {
@@ -749,13 +816,6 @@ namespace Visual
         }
         if (!s_bMissionSeen) return;
 
-        const SDK::FLinearColor White = { 1.0f, 1.0f, 1.0f, 1.0f };
-        float Y = 40.0f;
-        auto Print = [&](const std::string& Text) {
-            Renderer::DrawString(Canvas, Text, { 30.0f, Y }, White, false);
-            Y += 22.0f;
-        };
-
         bool bAnyLeft = false;
         for (const Row* R : { &Suspects, &Civilians, &Reports, &Guns, &Evidence })
         {
@@ -763,21 +823,55 @@ namespace Visual
             bAnyLeft = true;
             std::string Text = std::string(R->Label) + ": " + std::to_string(R->Count);
             if (R->Nearest != DBL_MAX) Text += " (nearest " + std::to_string(static_cast<int>(R->Nearest + 0.5)) + "m)";
-            Print(Text);
+            s_CounterLines.push_back(Text);
         }
-        if (!bAnyLeft) Print("Nothing left");
+        if (!bAnyLeft) s_CounterLines.push_back("Nothing left");
+    }
+
+    // "What's left" list in the top left corner
+    static void DrawCounter(SDK::UCanvas* Canvas, const BoxMath::Camera& Camera, const std::vector<CachedEntity>& Entities)
+    {
+        const double Now = Perf::NowMs();
+        if (Now - s_CountedAt > 200.0)
+        {
+            CountWhatsLeft(Camera, Entities);
+            s_CountedAt = Now;
+        }
+
+        float Y = 40.0f;
+        for (const std::string& Line : s_CounterLines)
+        {
+            Renderer::DrawString(Canvas, Line, { 30.0f, Y }, { 1.0f, 1.0f, 1.0f, 1.0f }, false);
+            Y += 22.0f;
+        }
     }
 
     void OnLevelChange()
     {
         s_RigCache.clear();
+        s_ForcedMeshes.clear();
+        s_CounterLines.clear();
+        s_CountedAt = 0;
         s_bMissionSeen = false;
     }
+
+    static bool s_bFastProjection = false;
 
     void Draw(SDK::UCanvas* Canvas)
     {
         const auto& Settings = Config::Get().Visual;
-        if (!Canvas || (!Settings.bEnabled && !Settings.bCounter)) return;
+        if (!Canvas) return;
+
+        // Only the game thread (us) changes this list, so using it here needs no lock
+        std::vector<CachedEntity>& Entities = GameData::CachedEntities;
+
+        if (!Settings.bEnabled && !s_ForcedMeshes.empty())
+        {
+            for (const CachedEntity& Entity : Entities)
+                if (IsPerson(Entity.Type) && GameData::IsAlive(Entity)) TryRestoreBoneUpdates(Entity);
+            s_ForcedMeshes.clear();
+        }
+        if (!Settings.bEnabled && !Settings.bCounter) return;
 
         SDK::UWorld* World = SDK::UWorld::GetWorld();
         if (!World || !World->OwningGameInstance || World->OwningGameInstance->LocalPlayers.Num() <= 0 ||
@@ -786,15 +880,31 @@ namespace Visual
         if (!PC || !PC->PlayerCameraManager) return;
 
         const SDK::FRotator Rotation = PC->PlayerCameraManager->GetCameraRotation();
-        const auto Camera = BoxMath::Camera::From(ToVec(PC->PlayerCameraManager->GetCameraLocation()), Rotation.Pitch, Rotation.Yaw);
-
-        // Only the game thread (us) changes this list, so reading it here needs no lock
-        const std::vector<CachedEntity>& Entities = GameData::CachedEntities;
+        auto Camera = BoxMath::Camera::From(ToVec(PC->PlayerCameraManager->GetCameraLocation()), Rotation.Pitch, Rotation.Yaw, Rotation.Roll);
 
         if (Settings.bEnabled)
         {
-            for (const CachedEntity& Entity : Entities) TryDrawEntity(Canvas, PC, Camera, Entity);
+            s_bFastProjection = Camera.Calibrate([PC](const BoxMath::Vec& Point, double& X, double& Y) {
+                SDK::FVector2D Screen;
+                if (!Renderer::GameWorldToScreen(PC, ToFVector(Point), Screen)) return false;
+                X = Screen.X;
+                Y = Screen.Y;
+                return true;
+            });
+            Renderer::SetCamera(Camera);
+
+            std::vector<CachedEntity*> OnScreen;
+            for (CachedEntity& Entity : Entities)
+            {
+                if (GameData::IsAlive(Entity) && TryDrawEntity(Canvas, PC, Camera, Entity)) OnScreen.push_back(&Entity);
+            }
+            if (Settings.bWallColors) RefreshVisibility(PC, Camera, OnScreen);
         }
         if (Settings.bCounter) DrawCounter(Canvas, Camera, Entities);
+    }
+
+    bool IsProjectionFast()
+    {
+        return s_bFastProjection;
     }
 }

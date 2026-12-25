@@ -269,6 +269,9 @@ DWORD MainThread(HMODULE Module)
         Sleep(50); 
     }
 
+    Config::Get().Visual.bEnabled = false;
+    Sleep(150); // One more frame, so Visual can give the game its animation settings back
+
     const bool bSafeToUnload = Hooks::Shutdown();
     Overlay::Stop();
     if (!bSafeToUnload)

@@ -3,6 +3,7 @@
 #include "GameData.hpp"
 #include "Overlay.hpp"
 #include "Dump.hpp"
+#include "Perf.hpp"
 #include <atomic>
 #include "SDK/Engine_classes.hpp"
 #include "SDK/Basic.hpp"
@@ -13,6 +14,7 @@ void** AHUD_VTable = nullptr;
 using ProcessEvent_t = void(*)(SDK::UObject*, SDK::UFunction*, void*);
 ProcessEvent_t oProcessEvent = nullptr;
 bool bIsHooked = false;
+static int DrawHUDName = 0; // Name number of ReceiveDrawHUD
 
 // How many calls are inside hkProcessEvent right now, so we know when it's safe to unload
 static std::atomic<int> CallsInHook{ 0 };
@@ -21,7 +23,7 @@ struct HookCallCounter {
     ~HookCallCounter() { CallsInHook--; }
 };
 
-// Refreshes the entity list at most every 50 ms. Runs on the game thread because
+// Looks for new entities a bit every frame, and refreshes the ones we know every 100 ms. Runs on the game thread because
 // it calls game functions on NPCs, which aren't safe to call from our own thread.
 void SafeUpdateEntities()
 {
@@ -42,8 +44,10 @@ void SafeUpdateEntities()
             Visual::OnLevelChange();
         }
 
+        GameData::ScanSome(World);
+
         const ULONGLONG Now = GetTickCount64();
-        if (Now - LastUpdate < 50) return;
+        if (Now - LastUpdate < 100) return;
         LastUpdate = Now;
 
         GameData::Update(World);
@@ -77,20 +81,21 @@ void hkProcessEvent(SDK::UObject* Caller, SDK::UFunction* Function, void* Parms)
 
     if (Caller && Function)
     {
-        std::string FuncName = Function->GetName();
-
-        // Check for DrawHUD event
-        if (FuncName.find("ReceiveDrawHUD") != std::string::npos)
+        // Check for DrawHUD event. Comparing the name's number is much cheaper than its text.
+        if (Function->Name.ComparisonIndex == DrawHUDName)
         {
             if (oProcessEvent)
                 oProcessEvent(Caller, Function, Parms);
 
             if (Caller->IsA(SDK::AHUD::StaticClass()))
             {
+                const double Start = Perf::NowMs();
                 SafeUpdateEntities();
+                const double Scanned = Perf::NowMs();
                 Overlay::BeginFrame();
                 SafeDrawHUD(static_cast<SDK::AHUD*>(Caller));
                 Overlay::EndFrame();
+                Perf::AddFrame(Scanned - Start, Perf::NowMs() - Scanned);
             }
             return;
         }
@@ -121,6 +126,10 @@ bool Hooks::Ensure(SDK::AHUD* TargetHUD)
     if (!IsInGameExe(VTable) || SDK::UObject::GObjects->GetByIndex(TargetHUD->Index) != TargetHUD ||
         !TargetHUD->IsA(SDK::AHUD::StaticClass())) return false;
     if (bIsHooked) Hooks::Reset();
+
+    SDK::UFunction* DrawHUD = SDK::AHUD::StaticClass()->GetFunction("HUD", "ReceiveDrawHUD");
+    if (!DrawHUD) return false;
+    DrawHUDName = DrawHUD->Name.ComparisonIndex;
 
     AHUD_VTable = VTable;
     int Index = SDK::Offsets::ProcessEventIdx;

@@ -62,7 +62,7 @@ Here's the core implementation of the internal trainer.
 *   **F5**: Reload `RoN-Internal.ini`
 *   **F6**: Official score patch on/off. This one can crash the game.
 *   **F7**: Boxes on/off. Names, skeletons and trap outlines stay.
-*   **F9**: Dump entities to the console and log
+*   **F9**: Dump entities to the console and log, and how much time the tool takes per frame
 *   **Page Up / Page Down**: Move the overlay later or earlier until it lines up with the picture
 *   **End**: Unload the DLL
 

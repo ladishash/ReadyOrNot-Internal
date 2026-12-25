@@ -1,11 +1,30 @@
 #include "GameData.hpp"
-#include "Config.hpp"
 #include "Names.hpp"
 #include "SDK/ReadyOrNot_classes.hpp"
 #include <excpt.h>
+#include <algorithm>
+#include <unordered_map>
 
 std::vector<CachedEntity> GameData::CachedEntities;
 std::mutex GameData::DataMutex;
+
+// Actors we care about, with their place in the game's object list
+static std::unordered_map<SDK::AActor*, int> Known;
+
+// Where ScanSome continues
+static int ScanLevel = 0;
+static int ScanActor = 0;
+static bool bScannedOnce = false;
+
+static bool IsAlive(const SDK::AActor* Actor, int Index)
+{
+    return SDK::UObject::GObjects->GetByIndex(Index) == Actor;
+}
+
+bool GameData::IsAlive(const CachedEntity& Entity)
+{
+    return Entity.Actor && ::IsAlive(Entity.Actor, Entity.Index);
+}
 
 static bool IsCollected(const SDK::UEvidenceComponent* Evidence)
 {
@@ -190,18 +209,6 @@ static bool Try(bool (*Classify)(T*, CachedEntity&), T* Object, CachedEntity& En
     }
 }
 
-static void CheckVisible(SDK::APlayerController* PC, const SDK::FVector& Camera, CachedEntity& Entity)
-{
-    __try
-    {
-        Entity.bVisible = PC->LineOfSightTo(Entity.Actor, Camera, false);
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        Entity.bVisible = true;
-    }
-}
-
 template <typename T>
 static void Collect(SDK::TArray<T*>& Objects, bool (*Classify)(T*, CachedEntity&), const void* Skip, std::vector<CachedEntity>& Out)
 {
@@ -211,8 +218,87 @@ static void Collect(SDK::TArray<T*>& Objects, bool (*Classify)(T*, CachedEntity&
         if (!Object || Object == Skip) continue;
 
         CachedEntity Entity;
-        if (Try(Classify, Object, Entity)) Out.push_back(std::move(Entity));
+        if (!Try(Classify, Object, Entity)) continue;
+        Entity.Index = Object->Index;
+        Out.push_back(std::move(Entity));
     }
+}
+
+static bool IsInteresting(const SDK::AActor* Actor)
+{
+    return Actor->IsA(SDK::AReadyOrNotCharacter::StaticClass()) || Actor->IsA(SDK::AEvidenceActor::StaticClass()) ||
+           Actor->IsA(SDK::ATrapActor::StaticClass()) || Actor->IsA(SDK::AIncapacitatedHuman::StaticClass());
+}
+
+void GameData::ScanSome(SDK::UWorld* World)
+{
+    // A level has tens of thousands of actors, so only the first pass goes fast
+    int Budget = bScannedOnce ? 1000 : 10000;
+
+    // Levels includes streaming sub-levels. Evidence, weapons, etc. are often in those.
+    while (Budget > 0)
+    {
+        if (ScanLevel >= World->Levels.Num())
+        {
+            ScanLevel = 0;
+            ScanActor = 0;
+            bScannedOnce = true;
+            return;
+        }
+
+        SDK::ULevel* Level = World->Levels[ScanLevel];
+        if (!Level || ScanActor >= Level->Actors.Num())
+        {
+            ScanLevel++;
+            ScanActor = 0;
+            Budget--;
+            continue;
+        }
+
+        SDK::AActor* Actor = Level->Actors[ScanActor++];
+        Budget--;
+        if (Actor && IsInteresting(Actor)) Known[Actor] = Actor->Index;
+    }
+}
+
+// On some maps an injured person has an invisible reportable object on top of them, and that is what
+// gets reported. The person's own reported flag never changes then.
+static SDK::AReportableActor* FindReportMarker(SDK::AActor* Human, SDK::TArray<SDK::AReportableActor*>& Reportables)
+{
+    const SDK::FVector Position = Human->K2_GetActorLocation();
+    SDK::AReportableActor* Closest = nullptr;
+    double ClosestDistance = 100.0;
+    for (int i = 0; i < Reportables.Num(); i++)
+    {
+        SDK::AReportableActor* Reportable = Reportables[i];
+        if (!Reportable) continue;
+
+        const double Distance = Position.GetDistanceTo(Reportable->K2_GetActorLocation());
+        if (Distance >= ClosestDistance) continue;
+
+        // Something else to report can lie next to them, so go by the name unless it's right on top
+        if (Distance > 50.0 && Reportable->Class->GetName().find("Incapacitated") == std::string::npos) continue;
+        Closest = Reportable;
+        ClosestDistance = Distance;
+    }
+    return Closest;
+}
+
+static void LinkReportMarkers(SDK::TArray<SDK::AReportableActor*>& Reportables, std::vector<CachedEntity>& Entities)
+{
+    std::vector<const SDK::AActor*> Remove;
+    for (const CachedEntity& Entity : Entities)
+    {
+        if (Entity.Type != EEntityType::Injured) continue;
+
+        const SDK::AReportableActor* Marker = FindReportMarker(Entity.Actor, Reportables);
+        if (!Marker) continue;
+        if (Marker->bHasBeenReported) Remove.push_back(Entity.Actor); // Done
+        else if (Marker->bReportableEnabled) Remove.push_back(Marker); // Same thing twice, keep the person
+    }
+    std::erase_if(Entities, [&](const CachedEntity& Entity) {
+        return std::find(Remove.begin(), Remove.end(), Entity.Actor) != Remove.end();
+    });
 }
 
 void GameData::Update(SDK::UWorld* World)
@@ -221,16 +307,27 @@ void GameData::Update(SDK::UWorld* World)
 
     std::vector<CachedEntity> LocalBuffer;
 
-    SDK::APlayerController* PC = nullptr;
+    SDK::APawn* MyPawn = nullptr;
     if (World->OwningGameInstance && World->OwningGameInstance->LocalPlayers.Num() > 0 && World->OwningGameInstance->LocalPlayers[0])
-        PC = World->OwningGameInstance->LocalPlayers[0]->PlayerController;
-
-    // Iterate ALL levels (PersistentLevel + streaming sub-levels)
-    // Evidence, weapons, etc. are often in sub-levels, not PersistentLevel
-    for (int i = 0; i < World->Levels.Num(); i++)
     {
-        if (SDK::ULevel* Level = World->Levels[i])
-            Collect(Level->Actors, ClassifyActor, PC ? PC->Pawn : nullptr, LocalBuffer);
+        if (auto* PC = World->OwningGameInstance->LocalPlayers[0]->PlayerController) MyPawn = PC->Pawn;
+    }
+
+    for (auto It = Known.begin(); It != Known.end();)
+    {
+        SDK::AActor* Actor = It->first;
+        if (!::IsAlive(Actor, It->second) || Actor->bActorIsBeingDestroyed)
+        {
+            It = Known.erase(It);
+            continue;
+        }
+        ++It;
+        if (Actor == MyPawn) continue;
+
+        CachedEntity Entity;
+        if (!Try(ClassifyActor, Actor, Entity)) continue;
+        Entity.Index = Actor->Index;
+        LocalBuffer.push_back(std::move(Entity));
     }
 
     // GameState-based detection: Dropped weapons & Reportable actors
@@ -239,13 +336,18 @@ void GameData::Update(SDK::UWorld* World)
         auto* GS = static_cast<SDK::AReadyOrNotGameState*>(World->GameState);
         Collect(GS->AllItems, ClassifyItem, nullptr, LocalBuffer);
         Collect(GS->AllReportableActors, ClassifyReportable, nullptr, LocalBuffer);
+        LinkReportMarkers(GS->AllReportableActors, LocalBuffer);
     }
 
-    const auto& Visual = Config::Get().Visual;
-    if (Visual.bEnabled && Visual.bWallColors && PC && PC->PlayerCameraManager)
+    // Keep what we know about walls, Visual.cpp refreshes that a few entities at a time
+    std::unordered_map<const SDK::AActor*, const CachedEntity*> Previous;
+    for (const CachedEntity& Entity : CachedEntities) Previous[Entity.Actor] = &Entity;
+    for (CachedEntity& Entity : LocalBuffer)
     {
-        const SDK::FVector Camera = PC->PlayerCameraManager->GetCameraLocation();
-        for (CachedEntity& Entity : LocalBuffer) CheckVisible(PC, Camera, Entity);
+        auto Old = Previous.find(Entity.Actor);
+        if (Old == Previous.end()) continue;
+        Entity.bVisible = Old->second->bVisible;
+        Entity.VisibleCheckedAt = Old->second->VisibleCheckedAt;
     }
 
     std::lock_guard<std::mutex> Lock(DataMutex);
@@ -256,4 +358,8 @@ void GameData::Clear()
 {
     std::lock_guard<std::mutex> Lock(DataMutex);
     CachedEntities.clear();
+    Known.clear();
+    ScanLevel = 0;
+    ScanActor = 0;
+    bScannedOnce = false;
 }

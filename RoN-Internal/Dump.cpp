@@ -1,5 +1,7 @@
 #include "Dump.hpp"
 #include "GameData.hpp"
+#include "Perf.hpp"
+#include "Visual.hpp"
 #include "Logger.hpp"
 #include "SDK/ReadyOrNot_classes.hpp"
 #include <atomic>
@@ -84,10 +86,12 @@ namespace Dump
     void RunIfRequested()
     {
         if (!bRequested.exchange(false)) return;
+        Perf::Log(Visual::IsProjectionFast());
 
         bool bDumpedBones = false;
         for (const CachedEntity& Entity : GameData::CachedEntities)
         {
+            if (!GameData::IsAlive(Entity)) continue;
             Try(DumpEntity, &Entity);
             const bool bPerson = Entity.Type == EEntityType::Suspect || Entity.Type == EEntityType::Civilian || Entity.Type == EEntityType::Ally;
             if (bPerson && !bDumpedBones)

@@ -15,18 +15,76 @@ namespace BoxMath
     constexpr double NearDepth = 10.0;
 
     struct Camera {
-        Vec Location{}, Forward{ 1, 0, 0 }, Right{ 0, 1, 0 };
+        Vec Location{}, Forward{ 1, 0, 0 };
+        Vec Right{ 0, 1, 0 };                             // Always level, even when the camera is tilted
+        Vec ScreenRight{ 0, 1, 0 }, ScreenUp{ 0, 0, 1 };  // Tilts with the camera
+
+        // How the world maps to pixels. Filled in by Calibrate.
+        double CenterX = 0, CenterY = 0, ScaleX = 0, ScaleY = 0;
+        bool bCalibrated = false;
 
         // Unreal angles, in degrees
-        static Camera From(Vec Location, double Pitch, double Yaw)
+        static Camera From(Vec Location, double Pitch, double Yaw, double Roll = 0.0)
         {
-            const double P = Pitch * 3.14159265358979 / 180.0, Y = Yaw * 3.14159265358979 / 180.0;
-            return { Location,
-                     { std::cos(P) * std::cos(Y), std::cos(P) * std::sin(Y), std::sin(P) },
-                     { -std::sin(Y), std::cos(Y), 0.0 } };
+            constexpr double ToRadians = 3.14159265358979 / 180.0;
+            const double SP = std::sin(Pitch * ToRadians), CP = std::cos(Pitch * ToRadians);
+            const double SY = std::sin(Yaw * ToRadians), CY = std::cos(Yaw * ToRadians);
+            const double SR = std::sin(Roll * ToRadians), CR = std::cos(Roll * ToRadians);
+
+            Camera Out;
+            Out.Location = Location;
+            Out.Forward = { CP * CY, CP * SY, SP };
+            Out.Right = { -SY, CY, 0.0 };
+            Out.ScreenRight = { SR * SP * CY - CR * SY, SR * SP * SY + CR * CY, -SR * CP };
+            Out.ScreenUp = { -(CR * SP * CY + SR * SY), SR * CY - CR * SP * SY, CR * CP };
+            return Out;
         }
 
         double Depth(Vec Point) const { return Dot(Sub(Point, Location), Forward); }
+
+        // Same result as asking the game, without the cost of a game function call
+        bool Project(Vec Point, double& X, double& Y) const
+        {
+            const Vec Offset = Sub(Point, Location);
+            const double D = Dot(Offset, Forward);
+            if (D <= 0.01) return false;
+            X = CenterX + ScaleX * Dot(Offset, ScreenRight) / D;
+            Y = CenterY - ScaleY * Dot(Offset, ScreenUp) / D;
+            return true;
+        }
+
+        // Works out the pixel mapping from three points projected by the game, then checks a fourth.
+        // AskGame(Point, X, Y) returns false if it can't project the point.
+        template <typename F>
+        bool Calibrate(F AskGame)
+        {
+            bCalibrated = false;
+            const Vec Middle = Add(Location, Mul(Forward, 100.0));
+            double RightX, RightY, UpX, UpY, CheckX, CheckY, OurX, OurY;
+            if (!AskGame(Middle, CenterX, CenterY) ||
+                !AskGame(Add(Middle, Mul(ScreenRight, 50.0)), RightX, RightY) ||
+                !AskGame(Add(Middle, Mul(ScreenUp, 50.0)), UpX, UpY)) return false;
+            ScaleX = (RightX - CenterX) * 2.0;
+            ScaleY = (CenterY - UpY) * 2.0;
+
+            const Vec Check = Add(Middle, Add(Mul(ScreenRight, -30.0), Mul(ScreenUp, 20.0)));
+            if (!AskGame(Check, CheckX, CheckY) || !Project(Check, OurX, OurY)) return false;
+            bCalibrated = ScaleX > 1.0 && ScaleY > 1.0 && std::fabs(OurX - CheckX) < 1.0 && std::fabs(OurY - CheckY) < 1.0;
+            return bCalibrated;
+        }
+
+        // Could any part of a ball this big be on screen? Never wrongly says no.
+        bool CanSee(Vec Point, double Radius) const
+        {
+            const Vec Offset = Sub(Point, Location);
+            const double D = Dot(Offset, Forward);
+            if (D < -Radius) return false;
+            if (!bCalibrated) return true;
+
+            const double TanX = CenterX / ScaleX, TanY = CenterY / ScaleY;
+            return std::fabs(Dot(Offset, ScreenRight)) <= D * TanX + Radius * std::sqrt(1.0 + TanX * TanX) &&
+                   std::fabs(Dot(Offset, ScreenUp)) <= D * TanY + Radius * std::sqrt(1.0 + TanY * TanY);
+        }
     };
 
     // One of the 8 corners (0 to 7) of a box with this half size, relative to its center

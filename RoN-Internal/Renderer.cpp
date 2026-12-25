@@ -7,10 +7,23 @@
 
 namespace Renderer
 {
-    bool WorldToScreen(SDK::APlayerController* PC, SDK::FVector WorldPos, SDK::FVector2D& ScreenPos)
+    static BoxMath::Camera CurrentCamera;
+
+    void SetCamera(const BoxMath::Camera& Camera)
+    {
+        CurrentCamera = Camera;
+    }
+
+    bool GameWorldToScreen(SDK::APlayerController* PC, SDK::FVector WorldPos, SDK::FVector2D& ScreenPos)
     {
         if (!PC) return false;
         return PC->ProjectWorldLocationToScreen(WorldPos, &ScreenPos, false);
+    }
+
+    bool WorldToScreen(SDK::APlayerController* PC, SDK::FVector WorldPos, SDK::FVector2D& ScreenPos)
+    {
+        if (!CurrentCamera.bCalibrated) return GameWorldToScreen(PC, WorldPos, ScreenPos);
+        return CurrentCamera.Project({ WorldPos.X, WorldPos.Y, WorldPos.Z }, ScreenPos.X, ScreenPos.Y);
     }
 
     void DrawBox(SDK::UCanvas* Canvas, SDK::FVector2D Pos, SDK::FVector2D Size, float Thickness, SDK::FLinearColor Color)
