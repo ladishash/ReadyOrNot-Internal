@@ -2,6 +2,8 @@
 
 A simple internal tool for *Ready or Not*. This project is developed for **educational purposes only**
 
+This is a fork I made to experiment with more features and bug fixes.
+
 [RoN-Internal console](assets/Internal-console.png)  
 [RoN-Internal in game](assets/ingame.png)  
 
