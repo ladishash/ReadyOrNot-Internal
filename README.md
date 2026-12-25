@@ -2,6 +2,21 @@
 
 This is a fork I made to experiment with more features and bug fixes.
 
+**Added**
+- Skeleton outlines
+- A counter for what's left to do in the mission
+- Names on dropped guns, evidence and traps, and labels for who to arrest or report
+- Darker colors for anything behind a wall
+- An overlay that stays out of screen recordings
+- A check that the SDK matches your game version
+
+**Fixed**
+- Outlines going missing, sometimes for a whole mission
+- Dropped guns and injured civilians not showing up
+- Boxes disappearing up close or sitting in the wrong place on bodies
+- Typos in the ini crashing the game
+- Unloading, which is now on End because F11 also toggles fullscreen
+
 # RoN-Internal
 
 A simple internal tool for *Ready or Not*. This project is developed for **educational purposes only**
