@@ -10,9 +10,33 @@
 #include "Logger.hpp"
 #include "Config.hpp"
 #include "OfficialScore.hpp"
+#include "Overlay.hpp"
+#include "Dump.hpp"
+#include "SdkCheck.hpp"
+
+// The console belongs to our process too, so it has to be ruled out
+static bool IsGameInFront() {
+    HWND Front = GetForegroundWindow();
+    DWORD Pid = 0;
+    GetWindowThreadProcessId(Front, &Pid);
+    return Pid == GetCurrentProcessId() && Front != GetConsoleWindow();
+}
+
+// Held down now, or tapped since we last asked. Without the second part, a quick tap
+// between two checks would be lost.
+static bool WasPressed(int Key) {
+    return (GetAsyncKeyState(Key) & 0x8001) != 0;
+}
 
 bool IsKeyPressed(int Key) {
-    return (GetAsyncKeyState(Key) & 0x8000) != 0;
+    return WasPressed(Key) && IsGameInFront();
+}
+
+// Unloading also works from our own console window
+static bool IsDetachPressed() {
+    if (!WasPressed(Config::Get().Keys.Detach)) return false;
+    const HWND Console = GetConsoleWindow();
+    return IsGameInFront() || (Console && GetForegroundWindow() == Console);
 }
 
 std::string KeyToString(int vk) {
@@ -35,7 +59,7 @@ std::string KeyToString(int vk) {
 }
 
 // Helper function to isolate SEH usage
-void SafeLoopBody(bool& bHookInstalled, SDK::ULevel*& LastLevel, SDK::AHUD*& IgnoreHUD, int& IgnoreHUDIndex)
+void SafeLoopBody()
 {
     __try 
     {
@@ -47,82 +71,10 @@ void SafeLoopBody(bool& bHookInstalled, SDK::ULevel*& LastLevel, SDK::AHUD*& Ign
 
         OfficialScore::Update(World);
 
-        // Check if we're transitioning levels
-        if (World->PersistentLevel != LastLevel)
-        {
-            if (LastLevel != nullptr)
-            {
-                // Marking the current (old) HUD as ignored so we don't re-hook it instantly :p 
-                if (World->OwningGameInstance && World->OwningGameInstance->LocalPlayers[0])
-                {
-                     SDK::APlayerController* PC = World->OwningGameInstance->LocalPlayers[0]->PlayerController;
-                     if (PC && PC->MyHUD) {
-                         IgnoreHUD = PC->MyHUD;
-                         IgnoreHUDIndex = PC->MyHUD->Name.ComparisonIndex;
-                     }
-                }
-
-                // After some fiddling, level change seems to destoroy the HUD. This means we need to reset the hook state.
-                Hooks::Reset();
-                bHookInstalled = false;
-
-                GameData::Clear();
-            }
-            
-            LastLevel = World->PersistentLevel;
-        }
-
-        if (World->PersistentLevel)
-        {
-            if (!bHookInstalled)
-            {
-                auto GI = World->OwningGameInstance;
-                auto LP = (GI && GI->LocalPlayers.Num() > 0) ? GI->LocalPlayers[0] : nullptr;
-                auto MyController = (LP) ? LP->PlayerController : nullptr;
-
-                if (MyController)
-                {
-                    bool bCanHook = false;
-
-                    // Check if pointer is usable (if pointer not valid, HUD probably is destroyed)
-                    if (MyController->MyHUD == nullptr)
-                    {
-                        IgnoreHUD = nullptr;
-                        IgnoreHUDIndex = 0;
-                    }
-                    else if (MyController->MyHUD != IgnoreHUD)
-                    {
-                        bCanHook = true;
-                    }
-                    else
-                    {
-                        // Apparently the HUD memory address can stay the same even if the previous HUD got destoyed.
-                        // This means we have to check the name index
-                        if (MyController->MyHUD->Name.ComparisonIndex != IgnoreHUDIndex) 
-                        {
-                            bCanHook = true;
-                        }
-                    }
-
-                    if (bCanHook)
-                    {
-                        if (Hooks::Init(MyController->MyHUD))
-                        {
-                            bHookInstalled = true;
-                        }
-                        else
-                        {
-                            Sleep(500); // Failed to hook, might have to wait a bit for HUD to spawn
-                        }
-                    } 
-                } 
-            } 
-
-            if (bHookInstalled) 
-            {
-                GameData::Update(World);
-            }
-        }
+        auto GI = World->OwningGameInstance;
+        auto LP = (GI && GI->LocalPlayers.Num() > 0) ? GI->LocalPlayers[0] : nullptr;
+        auto MyController = LP ? LP->PlayerController : nullptr;
+        if (MyController) Hooks::Ensure(MyController->MyHUD);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -130,9 +82,56 @@ void SafeLoopBody(bool& bHookInstalled, SDK::ULevel*& LastLevel, SDK::AHUD*& Ign
     }
 }
 
+static void LogConfigWarnings(const std::vector<std::string>& Warnings)
+{
+    for (const std::string& Warning : Warnings) Logger::Log("[!] Setting %s", Warning.c_str());
+}
+
+// Returns true once the SDK is confirmed to fit this game. Otherwise explains why not.
+static bool IsSdkRight()
+{
+    if (Config::Get().Debug.bSkipSdkCheck)
+    {
+        Logger::Log("[!] SDK check skipped (SkipSdkCheck=1)");
+        return true;
+    }
+
+    Logger::Log("[*] Checking that the SDK matches this game...");
+    std::vector<std::string> Problems;
+    SdkCheck::Result Result = SdkCheck::Run(Problems);
+
+    // Injected while the game is still loading: give it some time
+    const ULONGLONG Deadline = GetTickCount64() + 20000;
+    while (Result == SdkCheck::Result::NotReady && GetTickCount64() < Deadline && !IsDetachPressed())
+    {
+        Sleep(500);
+        Result = SdkCheck::Run(Problems);
+    }
+
+    if (Result == SdkCheck::Result::Match)
+    {
+        Logger::Log("[+] SDK matches this game");
+        return true;
+    }
+
+    Logger::Init(); // Show this even if the console is turned off
+    Logger::Log("[!] THIS SDK DOESN'T MATCH YOUR GAME. Nothing was hooked.");
+    for (size_t i = 0; i < Problems.size() && i < 10; i++) Logger::Log("    - %s", Problems[i].c_str());
+    if (Problems.size() > 10) Logger::Log("    - and %d more", static_cast<int>(Problems.size() - 10));
+    if (Result == SdkCheck::Result::NotReady)
+        Logger::Log("[!] If the game was still loading, press %s and inject again from the main menu.", KeyToString(Config::Get().Keys.Detach).c_str());
+    Logger::Log("[!] Otherwise, make a new SDK from this version of the game and rebuild.");
+    Logger::Log("[!] To run anyway, set SkipSdkCheck=1 under [Debug] in the ini.");
+    return false;
+}
+
 DWORD MainThread(HMODULE Module)
 {
-    Config::Load();
+    // Forget keys pressed before we were injected, or the End that unloaded the last copy could unload this one too
+    for (int Key = 1; Key < 255; Key++) WasPressed(Key);
+
+    Logger::StartNewFile();
+    const std::vector<std::string> ConfigWarnings = Config::Load();
 
     if (Config::Get().Debug.bConsoleEnabled)
     {
@@ -141,42 +140,113 @@ DWORD MainThread(HMODULE Module)
 
     Logger::Log("[+] Ready or Not Internal Loaded");
     Logger::Log("[+] Config Loaded from: %s", Config::GetConfigPath().c_str());
-    Logger::Log("[+] Press %s to TOGGLE ESP", KeyToString(Config::Get().Keys.ToggleESP).c_str());
+    LogConfigWarnings(ConfigWarnings);
+    Logger::Log("[+] Press %s to TOGGLE Visual", KeyToString(Config::Get().Keys.ToggleVisual).c_str());
+    Logger::Log("[+] Press %s to TOGGLE Skeleton Visual", KeyToString(Config::Get().Keys.ToggleSkeleton).c_str());
+    Logger::Log("[+] Press %s to TOGGLE Box Suspect-Only", KeyToString(Config::Get().Keys.ToggleBoxSuspectOnly).c_str());
+    Logger::Log("[+] Press %s to TOGGLE What's Left Counter", KeyToString(Config::Get().Keys.ToggleCounter).c_str());
+    Logger::Log("[+] Press %s to TOGGLE Boxes (names, skeletons and trap outlines stay)", KeyToString(Config::Get().Keys.ToggleBoxes).c_str());
+    Logger::Log("[+] Press %s / %s to SYNC the boxes with the picture (later / earlier)", KeyToString(Config::Get().Keys.SyncMore).c_str(), KeyToString(Config::Get().Keys.SyncLess).c_str());
     Logger::Log("[+] Press %s to TOGGLE Official Patch", KeyToString(Config::Get().Keys.ToggleOfficial).c_str());
     Logger::Log("[+] Press %s to RELOAD Config", KeyToString(Config::Get().Keys.ReloadConfig).c_str());
     Logger::Log("[+] Press %s to DETACH/UNLOAD", KeyToString(Config::Get().Keys.Detach).c_str());
 
+    const bool bSdkRight = IsSdkRight();
+    if (bSdkRight) Overlay::Apply();
+
     bool bRunning = true;
-    bool bHookInstalled = false;
-    SDK::ULevel* LastLevel = nullptr;
-    SDK::AHUD* IgnoreHUD = nullptr;
-    int IgnoreHUDIndex = 0;
     
-    bool bEspTogglePressed = false;
+    bool bVisualTogglePressed = false;
+    bool bSkeletonTogglePressed = false;
+    bool bBoxSuspectTogglePressed = false;
     bool bOfficialTogglePressed = false;
+    bool bCounterTogglePressed = false;
+    bool bSyncPressed = false;
+    bool bBoxesTogglePressed = false;
 
     while (bRunning)
     {
-        if (IsKeyPressed(Config::Get().Keys.Detach)) {
+        if (IsDetachPressed()) {
             Logger::Log("[!] Detach Key Pressed. Unloading...");
             bRunning = false;
             break;
         }
 
+        if (!bSdkRight)
+        {
+            Sleep(50); // Nothing works without the right SDK, so just wait to be unloaded
+            continue;
+        }
+
         if (IsKeyPressed(Config::Get().Keys.ReloadConfig)) {
-            Config::Load();
+            LogConfigWarnings(Config::Load());
+            Overlay::Apply();
             Logger::Log("[*] Config Reloaded!");
             Sleep(500); 
         }
 
-        if (IsKeyPressed(Config::Get().Keys.ToggleESP)) {
-            if (!bEspTogglePressed) {
-                Config::Get().ESP.bEnabled = !Config::Get().ESP.bEnabled;
-                Logger::Log("[*] ESP Toggled: %s", Config::Get().ESP.bEnabled ? "ON" : "OFF");
-                bEspTogglePressed = true;
+        if (IsKeyPressed(Config::Get().Keys.ToggleVisual)) {
+            if (!bVisualTogglePressed) {
+                Config::Get().Visual.bEnabled = !Config::Get().Visual.bEnabled;
+                Logger::Log("[*] Visual Toggled: %s", Config::Get().Visual.bEnabled ? "ON" : "OFF");
+                bVisualTogglePressed = true;
             }
         } else {
-            bEspTogglePressed = false;
+            bVisualTogglePressed = false;
+        }
+
+        if (IsKeyPressed(Config::Get().Keys.ToggleSkeleton)) {
+            if (!bSkeletonTogglePressed) {
+                Config::Get().Visual.bSkeleton = !Config::Get().Visual.bSkeleton;
+                Logger::Log("[*] Skeleton Visual Toggled: %s", Config::Get().Visual.bSkeleton ? "ON" : "OFF");
+                bSkeletonTogglePressed = true;
+            }
+        } else {
+            bSkeletonTogglePressed = false;
+        }
+
+        if (IsKeyPressed(Config::Get().Keys.ToggleBoxSuspectOnly)) {
+            if (!bBoxSuspectTogglePressed) {
+                Config::Get().Visual.bBoxSuspectOnly = !Config::Get().Visual.bBoxSuspectOnly;
+                Logger::Log("[*] Box Suspect Only Toggled: %s", Config::Get().Visual.bBoxSuspectOnly ? "ON" : "OFF");
+                bBoxSuspectTogglePressed = true;
+            }
+        } else {
+            bBoxSuspectTogglePressed = false;
+        }
+
+        if (IsKeyPressed(Config::Get().Keys.ToggleCounter)) {
+            if (!bCounterTogglePressed) {
+                Config::Get().Visual.bCounter = !Config::Get().Visual.bCounter;
+                Logger::Log("[*] What's Left Counter Toggled: %s", Config::Get().Visual.bCounter ? "ON" : "OFF");
+                bCounterTogglePressed = true;
+            }
+        } else {
+            bCounterTogglePressed = false;
+        }
+
+        if (IsKeyPressed(Config::Get().Keys.ToggleBoxes)) {
+            if (!bBoxesTogglePressed) {
+                Config::Get().Visual.bBox = !Config::Get().Visual.bBox;
+                Logger::Log("[*] Boxes Toggled: %s", Config::Get().Visual.bBox ? "ON" : "OFF");
+                bBoxesTogglePressed = true;
+            }
+        } else {
+            bBoxesTogglePressed = false;
+        }
+
+        const bool bSyncMore = IsKeyPressed(Config::Get().Keys.SyncMore);
+        const bool bSyncLess = IsKeyPressed(Config::Get().Keys.SyncLess);
+        if (bSyncMore || bSyncLess) {
+            if (!bSyncPressed) {
+                Config::AdjustSync(bSyncMore ? 0.25f : -0.25f);
+                Overlay::Apply();
+                Overlay::ShowSync();
+                Logger::Log("[*] Box Sync: %.2f frames", Config::Get().Overlay.SyncFrames);
+            }
+            bSyncPressed = true;
+        } else {
+            bSyncPressed = false;
         }
 
         if (IsKeyPressed(Config::Get().Keys.ToggleOfficial)) {
@@ -190,63 +260,23 @@ DWORD MainThread(HMODULE Module)
         }
 
         if (IsKeyPressed(Config::Get().Keys.DumpEntities)) {
-            Logger::Log("[*] Dumping Entities...");
-
-            std::lock_guard<std::mutex> Lock(GameData::DataMutex);
-            for (const auto& Ent : GameData::CachedEntities) {
-                if (!Ent.Actor) continue;
-
-                std::string Name = Ent.Actor->GetFullName();
-                SDK::FVector Pos = Ent.Actor->K2_GetActorLocation();
-
-                std::string TypeStr = "Unknown";
-                switch (Ent.Type) {
-                case EEntityType::Suspect: TypeStr = "Suspect"; break;
-                case EEntityType::Civilian: TypeStr = "Civilian"; break;
-                case EEntityType::Ally: TypeStr = "Ally"; break;
-                case EEntityType::Trap: TypeStr = "Trap"; break;
-                case EEntityType::Evidence: TypeStr = "Evidence"; break;
-                }
-
-                Logger::Log("Entity: %s | Type: %s | Pos: (%.0f, %.0f, %.0f)", Name.c_str(), TypeStr.c_str(), Pos.X, Pos.Y, Pos.Z);
-            }
-
-            Logger::Log("[*] Dumping GameState->AllItems...");
-
-            SDK::UWorld* DumpWorld = SDK::UWorld::GetWorld();
-            if (DumpWorld && DumpWorld->GameState) {
-                auto* GS = static_cast<SDK::AReadyOrNotGameState*>(DumpWorld->GameState);
-
-                Logger::Log("[*] AllItems.Num() = %d", GS->AllItems.Num());
-                for (int i = 0; i < GS->AllItems.Num(); i++) {
-                    auto* Item = GS->AllItems[i];
-                    if (!Item) continue;
-                    SDK::FVector Pos = Item->K2_GetActorLocation();
-                    bool bInInv = Item->bInInventory;
-                    Logger::Log("  [%d] %s | InInventory: %d | Pos: (%.0f, %.0f, %.0f)",
-                        i, Item->GetFullName().c_str(), bInInv, Pos.X, Pos.Y, Pos.Z);
-                }
-
-                Logger::Log("[*] AllEvidenceActors.Num() = %d", GS->AllEvidenceActors.Num());
-                Logger::Log("[*] AllReportableActors.Num() = %d", GS->AllReportableActors.Num());
-                for (int i = 0; i < GS->AllReportableActors.Num(); i++) {
-                    auto* RA = GS->AllReportableActors[i];
-                    if (!RA) continue;
-                    SDK::FVector Pos = RA->K2_GetActorLocation();
-                    Logger::Log("  [Reportable %d] %s | Pos: (%.0f, %.0f, %.0f)",
-                        i, RA->GetFullName().c_str(), Pos.X, Pos.Y, Pos.Z);
-                }
-            }
-            Logger::Log("[*] Dump Complete.");
+            Dump::Request();
             Sleep(500);
         }
 
-        SafeLoopBody(bHookInstalled, LastLevel, IgnoreHUD, IgnoreHUDIndex);
+        SafeLoopBody();
 
         Sleep(50); 
     }
 
-    Hooks::Shutdown();
+    const bool bSafeToUnload = Hooks::Shutdown();
+    Overlay::Stop();
+    if (!bSafeToUnload)
+    {
+        // Unloading now would crash the game, and an unhooked DLL does no harm
+        Logger::Log("[!] The game is still using the DLL, so it stays loaded but turned off. Restart the game to inject again.");
+        return 0;
+    }
     Logger::Cleanup();
     FreeLibraryAndExitThread(Module, 0);
     return 0;

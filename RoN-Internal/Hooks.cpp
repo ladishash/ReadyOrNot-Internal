@@ -1,5 +1,9 @@
 #include "Hooks.hpp"
-#include "ESP.hpp"
+#include "Visual.hpp"
+#include "GameData.hpp"
+#include "Overlay.hpp"
+#include "Dump.hpp"
+#include <atomic>
 #include "SDK/Engine_classes.hpp"
 #include "SDK/Basic.hpp"
 #include <Windows.h>
@@ -10,6 +14,47 @@ using ProcessEvent_t = void(*)(SDK::UObject*, SDK::UFunction*, void*);
 ProcessEvent_t oProcessEvent = nullptr;
 bool bIsHooked = false;
 
+// How many calls are inside hkProcessEvent right now, so we know when it's safe to unload
+static std::atomic<int> CallsInHook{ 0 };
+struct HookCallCounter {
+    HookCallCounter() { CallsInHook++; }
+    ~HookCallCounter() { CallsInHook--; }
+};
+
+// Refreshes the entity list at most every 50 ms. Runs on the game thread because
+// it calls game functions on NPCs, which aren't safe to call from our own thread.
+void SafeUpdateEntities()
+{
+    static ULONGLONG LastUpdate = 0;
+    static SDK::ULevel* LastLevel = nullptr;
+
+    __try
+    {
+        SDK::UWorld* World = SDK::UWorld::GetWorld();
+        if (!World) return;
+
+        if (World->PersistentLevel != LastLevel)
+        {
+            // Everything we remember belongs to the old level
+            LastLevel = World->PersistentLevel;
+            LastUpdate = 0;
+            GameData::Clear();
+            Visual::OnLevelChange();
+        }
+
+        const ULONGLONG Now = GetTickCount64();
+        if (Now - LastUpdate < 50) return;
+        LastUpdate = Now;
+
+        GameData::Update(World);
+        Dump::RunIfRequested();
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        // Keep the previous list and try again next time
+    }
+}
+
 // function to isolate SEH
 void SafeDrawHUD(SDK::AHUD* HUD)
 {
@@ -17,7 +62,7 @@ void SafeDrawHUD(SDK::AHUD* HUD)
     {
         if (HUD && HUD->Canvas)
         {
-            ESP::Draw(HUD->Canvas);
+            Visual::Draw(HUD->Canvas);
         }
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
@@ -28,6 +73,8 @@ void SafeDrawHUD(SDK::AHUD* HUD)
 
 void hkProcessEvent(SDK::UObject* Caller, SDK::UFunction* Function, void* Parms)
 {
+    const HookCallCounter Counter;
+
     if (Caller && Function)
     {
         std::string FuncName = Function->GetName();
@@ -40,7 +87,10 @@ void hkProcessEvent(SDK::UObject* Caller, SDK::UFunction* Function, void* Parms)
 
             if (Caller->IsA(SDK::AHUD::StaticClass()))
             {
+                SafeUpdateEntities();
+                Overlay::BeginFrame();
                 SafeDrawHUD(static_cast<SDK::AHUD*>(Caller));
+                Overlay::EndFrame();
             }
             return;
         }
@@ -50,14 +100,27 @@ void hkProcessEvent(SDK::UObject* Caller, SDK::UFunction* Function, void* Parms)
         oProcessEvent(Caller, Function, Parms);
 }
 
-bool Hooks::Init(SDK::AHUD* TargetHUD)
+// True if the address belongs to the game's exe, where its real function tables live
+static bool IsInGameExe(const void* Address)
 {
-    if (bIsHooked) return true;
+    HMODULE Module = nullptr;
+    return GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+               static_cast<LPCSTR>(Address), &Module) && Module == GetModuleHandleA(nullptr);
+}
+
+// The function table is shared by every HUD of the same class and outlives them all, so a new
+// level's HUD is already hooked. We only need to act when a different kind of HUD shows up.
+bool Hooks::Ensure(SDK::AHUD* TargetHUD)
+{
     if (!TargetHUD) return false;
 
-    // First, get the VTable pointer
     void** VTable = *reinterpret_cast<void***>(TargetHUD);
-    if (!VTable) return false;
+    if (bIsHooked && VTable == AHUD_VTable) return true;
+
+    // Only touch a HUD the game still lists as alive, not one that is being destroyed
+    if (!IsInGameExe(VTable) || SDK::UObject::GObjects->GetByIndex(TargetHUD->Index) != TargetHUD ||
+        !TargetHUD->IsA(SDK::AHUD::StaticClass())) return false;
+    if (bIsHooked) Hooks::Reset();
 
     AHUD_VTable = VTable;
     int Index = SDK::Offsets::ProcessEventIdx;
@@ -101,11 +164,19 @@ void Hooks::Reset()
     // Clear state
     bIsHooked = false;
     AHUD_VTable = nullptr;
-    oProcessEvent = nullptr;
-    Logger::Log("[*] Hooks Reset (Ready for new level)");
+    // oProcessEvent stays set: the game thread may still be inside our hook
+    Logger::Log("[*] Hooks Reset");
 }
 
-void Hooks::Shutdown()
+bool Hooks::Shutdown()
 {
     Hooks::Reset();
+
+    // The game may have picked up our address just before we removed it, so give it time to arrive
+    Sleep(100);
+    for (int i = 0; i < 300 && CallsInHook > 0; i++) Sleep(10);
+    if (CallsInHook > 0) return false;
+
+    Sleep(50); // Counted out, but may still be on its last few instructions
+    return true;
 }

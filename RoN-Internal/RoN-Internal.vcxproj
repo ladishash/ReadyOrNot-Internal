@@ -130,21 +130,30 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Config.cpp" />
-    <ClCompile Include="ESP.cpp" />
+    <ClCompile Include="Visual.cpp" />
     <ClCompile Include="GameData.cpp" />
     <ClCompile Include="Hooks.cpp" />
     <ClCompile Include="OfficialScore.cpp" />
     <ClCompile Include="Renderer.cpp" />
+    <ClCompile Include="Overlay.cpp" />
+    <ClCompile Include="Dump.cpp" />
+    <ClCompile Include="SdkCheck.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="SDK_Impl.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Config.hpp" />
-    <ClInclude Include="ESP.hpp" />
+    <ClInclude Include="Visual.hpp" />
     <ClInclude Include="Hooks.hpp" />
     <ClInclude Include="Logger.hpp" />
     <ClInclude Include="OfficialScore.hpp" />
     <ClInclude Include="Renderer.hpp" />
+    <ClInclude Include="Overlay.hpp" />
+    <ClInclude Include="FrameQueue.hpp" />
+    <ClInclude Include="Dump.hpp" />
+    <ClInclude Include="SdkCheck.hpp" />
+    <ClInclude Include="BoxMath.hpp" />
+    <ClInclude Include="Names.hpp" />
     <ClInclude Include="GameData.hpp" />
     <ClInclude Include="SDK\AIModule_classes.hpp" />
     <ClInclude Include="SDK\AIModule_structs.hpp" />

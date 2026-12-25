@@ -18,6 +18,14 @@ namespace Logger
         return s;
     }
 
+    // Empties the log so it only ever holds the current launch
+    inline void StartNewFile()
+    {
+        FILE* f = nullptr;
+        fopen_s(&f, "RoN-Internal.log", "w");
+        if (f) fclose(f);
+    }
+
     inline void Init()
     {
         State& s = GetState();
@@ -53,26 +61,35 @@ namespace Logger
     inline void Log(const char* format, Args... args)
     {
         State& s = GetState();
-        if (!s.bAllocated) return;
-        
         std::lock_guard<std::mutex> lock(s.LogMutex);
-        printf(format, args...);
-        printf("\n");
+
+        char buf[1024];
+        snprintf(buf, sizeof(buf), format, args...);
+
+        if (s.bAllocated)
+        {
+            printf("%s\n", buf);
+        }
+
+        // Also write to RoN-Internal.log next to DLL if possible
+        FILE* f = nullptr;
+        fopen_s(&f, "RoN-Internal.log", "a");
+        if (f)
+        {
+            fprintf(f, "%s\n", buf);
+            fclose(f);
+        }
     }
 
     // String overload
     inline void Log(const std::string& msg)
     {
-        Log(msg.c_str());
+        Log("%s", msg.c_str());
     }
     
     // Char* overload (ambiguity resolution)
     inline void Log(const char* msg)
     {
-         State& s = GetState();
-         if (!s.bAllocated) return;
-
-         std::lock_guard<std::mutex> lock(s.LogMutex);
-         printf("%s\n", msg);
+        Log("%s", msg);
     }
 }
