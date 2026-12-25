@@ -1,6 +1,6 @@
 # About this fork
 
-This is a fork I made to experiment with more features and bug fixes.
+This is a fork I made to experiment and learn with more features and bug fixes.
 
 **Added**
 - Skeleton outlines
